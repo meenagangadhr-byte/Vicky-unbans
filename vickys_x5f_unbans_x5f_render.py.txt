@@ -1,0 +1,102 @@
+
+# VICKY'S UNBANS BOT - by Humendra
+# Install: pip install discord.py aiohttp
+import discord
+from discord.ext import commands, tasks
+import aiohttp
+import datetime
+import os
+
+TOKEN = os.getenv("DISCORD_TOKEN", "")
+CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0"))
+# Channel ID lene ke liye Discord me Developer Mode ON karke channel pe Right Click > Copy Channel ID
+
+intents = discord.Intents.default()
+intents.message_content = True
+bot = commands.Bot(command_prefix="/", intents=intents)
+tracked = {}  # username -> {"start": datetime, "by": user_id}
+
+MEME_URL = "https://i.imgur.com/2l8X8yJ.jpeg" # Patrick Bateman meme jaisa - chahe to badal dena
+
+async def is_back(username: str):
+    url = f"https://www.instagram.com/{username}/"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(url, headers=headers, timeout=15) as r:
+                text = await r.text()
+                if "Sorry, this page isn't available" in text:
+                    return False
+                if "Page Not Found" in text and "instagram" in text.lower():
+                    return False
+                if r.status == 200 and username.lower() in text.lower():
+                    return True
+                return False
+    except:
+        return False
+
+@bot.event
+async def on_ready():
+    print(f"Bot ON hai - {bot.user}")
+    checker.start()
+
+@bot.command(name="add")
+async def add_cmd(ctx, username: str):
+    username = username.replace("@","").strip().lower()
+    if username in tracked:
+        await ctx.send(f"⚠️ @{username} pehle se track pe hai.")
+        return
+    tracked[username] = {"start": datetime.datetime.now(), "by": ctx.author.id}
+    await ctx.send(f"✅ **@{username}** track pe laga diya.\nJaise hi wapas aayega, <#{CHANNEL_ID}> me announcement aa jayega.")
+
+@bot.command(name="remove")
+async def remove_cmd(ctx, username: str):
+    username = username.replace("@","").strip().lower()
+    if username in tracked:
+        del tracked[username]
+        await ctx.send(f"❌ @{username} track se hata diya.")
+    else:
+        await ctx.send("Ye account track pe hai hi nahi.")
+
+@bot.command(name="list")
+async def list_cmd(ctx):
+    if not tracked:
+        await ctx.send("Koi account track pe nahi hai.")
+        return
+    msg = "\n".join([f"• @{u} - {v['start'].strftime('%d/%m %I:%M %p')} se track ho raha" for u,v in tracked.items()])
+    await ctx.send(f"**Track ho rahe account:**\n{msg}")
+
+@tasks.loop(minutes=5)
+async def checker():
+    if CHANNEL_ID == 0:
+        return
+    channel = bot.get_channel(CHANNEL_ID)
+    if not channel:
+        return
+    for username in list(tracked.keys()):
+        if await is_back(username):
+            data = tracked.pop(username)
+            start = data["start"]
+            now = datetime.datetime.now()
+            tat = now - start
+            h = int(tat.total_seconds() // 3600)
+            m = int((tat.total_seconds() % 3600) // 60)
+            s = int(tat.total_seconds() % 60)
+
+            embed = discord.Embed(
+                title=f"You can use @{username} again",
+                description=f"**Username:** @{username}\n**TAT:** {h}h {m}m {s}s\n**Time:** {now.strftime('%d/%m/%Y %I:%M:%S %p')}",
+                color=0xED4245
+            )
+            embed.set_image(url=MEME_URL)
+            embed.set_footer(text=f"Vicky's Unbans | Today at {now.strftime('%I:%M %p')}")
+            await channel.send(embed=embed)
+
+            # DM bhi bhej de jisne add kiya tha
+            try:
+                user = await bot.fetch_user(data["by"])
+                await user.send(f"🔥 Bhai tera **@{username}** wapas aa gaya! TAT: {h}h {m}m {s}s")
+            except:
+                pass
+
+bot.run(TOKEN)
